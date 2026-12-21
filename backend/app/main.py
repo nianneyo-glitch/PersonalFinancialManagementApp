@@ -1,0 +1,205 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Annotated, Literal
+from fastapi import Depends, FastAPI, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from .db import get_db
+from .models import Category, Expense, Budget, User
+from .auth import create_access_token, get_current_user, hash_password, verify_password
+
+app = FastAPI(title="Ledger API")
+DB = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
+Money = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
+
+class Schema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+class CategoryInput(Schema):
+    name: str = Field(min_length=1, max_length=80)
+
+class CategoryOut(CategoryInput):
+    id: int
+
+class AuthInput(BaseModel):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=8, max_length=128)
+
+class AuthOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    username: str
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    currency: Literal["AUD", "IDR", "USD"]
+
+class CurrencyInput(BaseModel):
+    currency: Literal["AUD", "IDR", "USD"]
+
+class ExpenseInput(Schema):
+    description: str = Field(min_length=1, max_length=200)
+    amount: Money
+    date: date
+    category_id: int
+
+class ExpenseOut(ExpenseInput):
+    id: int
+
+class BudgetInput(Schema):
+    month: date
+    amount: Money
+    category_id: int
+
+    @field_validator("month")
+    @classmethod
+    def first_day(cls, value):
+        if value.day != 1:
+            raise ValueError("Month must be the first day of the month")
+        return value
+
+class BudgetOut(BudgetInput):
+    id: int
+
+def category_exists(db, id, user_id):
+    if not db.scalar(select(Category).where(Category.id == id, Category.user_id == user_id)):
+        raise HTTPException(404, "Category not found")
+
+def save(db, obj):
+    db.add(obj)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Record already exists")
+    db.refresh(obj)
+    return obj
+
+@app.post("/auth/register", response_model=AuthOut, status_code=201)
+def register(data: AuthInput, db: DB):
+    if db.scalar(select(User).where(User.username == data.username)):
+        raise HTTPException(409, "Username is already registered")
+    user = User(username=data.username, password_hash=hash_password(data.password))
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return AuthOut(access_token=create_access_token(user), username=user.username)
+
+@app.post("/auth/login", response_model=AuthOut)
+def login(data: AuthInput, db: DB):
+    user = db.scalar(select(User).where(User.username == data.username))
+    if not user or not verify_password(data.password, user.password_hash):
+        raise HTTPException(401, "Invalid username or password", headers={"WWW-Authenticate": "Bearer"})
+    return AuthOut(access_token=create_access_token(user), username=user.username)
+
+@app.get("/auth/me", response_model=UserOut)
+def me(user: CurrentUser):
+    return user
+
+@app.patch("/auth/me", response_model=UserOut)
+def update_me(data: CurrencyInput, user: CurrentUser, db: DB):
+    user.currency = data.currency
+    db.commit()
+    db.refresh(user)
+    return user
+
+@app.get("/categories", response_model=list[CategoryOut])
+def categories(db: DB, user: CurrentUser):
+    return db.scalars(select(Category).where(Category.user_id == user.id).order_by(Category.name)).all()
+
+@app.post("/categories", response_model=CategoryOut, status_code=201)
+def create_category(data: CategoryInput, db: DB, user: CurrentUser):
+    return save(db, Category(**data.model_dump(), user_id=user.id))
+
+@app.get("/expenses", response_model=list[ExpenseOut])
+def expenses(db: DB, user: CurrentUser, start: date | None = None, end: date | None = None):
+    q = select(Expense).where(Expense.user_id == user.id)
+    if start:
+        q = q.where(Expense.date >= start)
+    if end:
+        q = q.where(Expense.date <= end)
+    return db.scalars(q.order_by(Expense.date.desc(), Expense.id.desc())).all()
+
+@app.post("/expenses", response_model=ExpenseOut, status_code=201)
+def create_expense(data: ExpenseInput, db: DB, user: CurrentUser):
+    category_exists(db, data.category_id, user.id)
+    return save(db, Expense(**data.model_dump(), user_id=user.id))
+
+@app.put("/expenses/{id}", response_model=ExpenseOut)
+def update_expense(id: int, data: ExpenseInput, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Expense).where(Expense.id == id, Expense.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Expense not found")
+    category_exists(db, data.category_id, user.id)
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    return save(db, obj)
+
+@app.delete("/expenses/{id}", status_code=204)
+def delete_expense(id: int, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Expense).where(Expense.id == id, Expense.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Expense not found")
+    db.delete(obj)
+    db.commit()
+    return Response(status_code=204)
+
+@app.get("/budgets", response_model=list[BudgetOut])
+def budgets(db: DB, user: CurrentUser, month: date | None = None):
+    q = select(Budget).where(Budget.user_id == user.id)
+    if month:
+        q = q.where(Budget.month == month)
+    return db.scalars(q.order_by(Budget.month.desc())).all()
+
+@app.post("/budgets", response_model=BudgetOut, status_code=201)
+def create_budget(data: BudgetInput, db: DB, user: CurrentUser):
+    category_exists(db, data.category_id, user.id)
+    return save(db, Budget(**data.model_dump(), user_id=user.id))
+
+@app.put("/budgets/{id}", response_model=BudgetOut)
+def update_budget(id: int, data: BudgetInput, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Budget).where(Budget.id == id, Budget.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Budget not found")
+    category_exists(db, data.category_id, user.id)
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    return save(db, obj)
+
+@app.delete("/budgets/{id}", status_code=204)
+def delete_budget(id: int, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Budget).where(Budget.id == id, Budget.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Budget not found")
+    db.delete(obj)
+    db.commit()
+    return Response(status_code=204)
+
+@app.get("/reports")
+def report(db: DB, user: CurrentUser, period: Literal["daily", "weekly", "monthly", "yearly"] = "monthly", anchor: date | None = None):
+    anchor = anchor or date.today()
+    if period == "daily":
+        start, end = anchor, anchor + timedelta(days=1)
+    elif period == "weekly":
+        start = anchor - timedelta(days=anchor.weekday())
+        end = start + timedelta(days=7)
+    elif period == "monthly":
+        start = anchor.replace(day=1)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    else:
+        start, end = date(anchor.year, 1, 1), date(anchor.year + 1, 1, 1)
+    rows = db.execute(select(Category.id, Category.name, func.sum(Expense.amount))
+        .join(Expense, Expense.category_id == Category.id)
+        .where(Expense.date >= start, Expense.date < end, Expense.user_id == user.id)
+        .group_by(Category.id, Category.name).order_by(func.sum(Expense.amount).desc())).all()
+    total = sum((r[2] for r in rows), Decimal(0))
+    daily = db.execute(select(Expense.date, func.sum(Expense.amount))
+        .where(Expense.date >= start, Expense.date < end, Expense.user_id == user.id)
+        .group_by(Expense.date).order_by(Expense.date)).all()
+    return {"start": start, "end_exclusive": end, "total": str(total),
+        "categories": [{"id": r[0], "name": r[1], "amount": str(r[2])} for r in rows],
+        "daily": [{"date": r[0], "amount": str(r[1])} for r in daily]}
