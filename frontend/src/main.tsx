@@ -155,6 +155,8 @@ function App() {
     [anchor, setAnchor] = useState(localDate());
   const [modal, setModal] = useState<Modal>(null),
     [editing, setEditing] = useState<Expense | null>(null);
+  const [selectedParentId, setSelectedParentId] = useState("");
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState("");
   const [error, setError] = useState(""),
     [formError, setFormError] = useState(""),
     [loading, setLoading] = useState(true),
@@ -234,6 +236,10 @@ function App() {
   const open = (m: Modal, e: Expense | null = null) => {
     setEditing(e);
     setFormError("");
+    const selectedId = e?.category_id || (m === "budget" ? budgets.find((b) => b.category_id)?.category_id : undefined);
+    const selectedCategory = selectedId ? categories.find((c) => c.id === selectedId) : undefined;
+    setSelectedParentId(String(selectedCategory?.parent_id || selectedCategory?.id || categories.find((c) => !c.parent_id)?.id || ""));
+    setSelectedSubcategoryId(selectedCategory?.parent_id ? String(selectedCategory.id) : "");
     setModal(m);
     setMenu(false);
   };
@@ -247,11 +253,12 @@ function App() {
     const f = new FormData(ev.currentTarget);
     try {
       if (modal === "expense") {
+        const selectedCategoryId = Number(f.get("subcategory") || f.get("parentCategory"));
         const data = {
           description: f.get("description"),
           amount: f.get("amount"),
           date: f.get("date"),
-          category_id: Number(f.get("category")),
+          category_id: selectedCategoryId,
         };
         await api(
           "/expenses" + (editing ? "/" + editing.id : ""),
@@ -259,9 +266,13 @@ function App() {
         );
         setMonth(monthStart(String(data.date)));
       } else if (modal === "category") {
-        await api("/categories", send("POST", { name: f.get("name") }));
+        const parent = f.get("parent");
+        await api("/categories", send("POST", {
+          name: f.get("name"),
+          parent_id: parent ? Number(parent) : null,
+        }));
       } else if (modal === "budget") {
-        const id = Number(f.get("category")),
+        const id = Number(f.get("subcategory") || f.get("parentCategory")),
           existing = budgets.find((b) => b.category_id === id);
         await api(
           "/budgets" + (existing ? "/" + existing.id : ""),
@@ -763,10 +774,21 @@ function App() {
               </button>
             </div>
             {modal === "category" ? (
-              <label>
-                Category name
-                <input name="name" required maxLength={80} />
-              </label>
+              <>
+                <label>
+                  Category name
+                  <input name="name" required maxLength={80} />
+                </label>
+                <label>
+                  Parent category (optional)
+                  <select name="parent" defaultValue="">
+                    <option value="">Top-level category</option>
+                    {categories.filter((c) => !c.parent_id).map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
             ) : (
               <>
                 {modal === "expense" && (
@@ -783,19 +805,34 @@ function App() {
                 <label>
                   Category
                   <select
-                    name="category"
+                    name="parentCategory"
                     required
-                    defaultValue={editing?.category_id || categories[0]?.id}
+                    value={selectedParentId}
+                    onChange={(event) => {
+                      setSelectedParentId(event.target.value);
+                      setSelectedSubcategoryId("");
+                    }}
                   >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
+                    {categories.filter((c) => !c.parent_id).map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
                 </label>
                 <label>
-                  Amount (USD)
+                  Subcategory (optional)
+                  <select
+                    name="subcategory"
+                    value={selectedSubcategoryId}
+                    onChange={(event) => setSelectedSubcategoryId(event.target.value)}
+                  >
+                    <option value="">Use category directly</option>
+                    {categories.filter((c) => String(c.parent_id || "") === selectedParentId).map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Amount
                   <input
                     name="amount"
                     type="number"

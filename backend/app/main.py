@@ -20,6 +20,7 @@ class Schema(BaseModel):
 
 class CategoryInput(Schema):
     name: str = Field(min_length=1, max_length=80)
+    parent_id: int | None = None
 
 class CategoryOut(CategoryInput):
     id: int
@@ -113,6 +114,8 @@ def categories(db: DB, user: CurrentUser):
 
 @app.post("/categories", response_model=CategoryOut, status_code=201)
 def create_category(data: CategoryInput, db: DB, user: CurrentUser):
+    if data.parent_id is not None:
+        category_exists(db, data.parent_id, user.id)
     return save(db, Category(**data.model_dump(), user_id=user.id))
 
 @app.get("/expenses", response_model=list[ExpenseOut])
