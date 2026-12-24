@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .db import get_db
 from .models import User
 
-JWT_SECRET = os.getenv("JWT_SECRET", "change-this-development-secret-key-please")
+JWT_SECRET = os.getenv("JWT_SECRET", "2026-mYf1T-4u")
 JWT_ALGORITHM = "HS256"
 TOKEN_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "1440"))
 bearer = HTTPBearer(auto_error=False)

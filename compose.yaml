@@ -18,7 +18,7 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://finance:finance@db:5432/finance
-      JWT_SECRET: change-this-in-production-to-a-long-random-secret
+      JWT_SECRET: 2026-mYf1T-4u
     ports:
       - "8000:8000"
     depends_on:

@@ -13,7 +13,7 @@
         "cwd": "${workspaceFolder}/backend",
         "env": {
             "DATABASE_URL": "postgresql+psycopg://finance:finance@localhost:5432/finance",
-            "JWT_SECRET": "use-a-long-random-secret"
+            "JWT_SECRET": "2026-mYf1T-4u"
             }
         }
     ]
