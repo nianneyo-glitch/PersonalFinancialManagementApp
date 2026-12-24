@@ -90,3 +90,15 @@ def test_expense_csv_import(client):
     duplicate = client.post("/expenses/import", files={"file": ("expenses.csv", csv_data, "text/csv")}, headers=headers)
     assert duplicate.json() == {"imported": 0, "skipped": 1}
     assert client.get("/expenses", headers=headers).json()[0]["description"] == "Internet"
+
+def test_expense_timestamps_are_stored(client):
+    from app.models import Expense
+    from sqlalchemy import select
+    headers = auth_headers(client)
+    cat = client.post("/categories", json={"name": "Timestamped"}, headers=headers).json()
+    client.post("/expenses", json={"description": "Audit", "amount": "10", "date": "2026-03-06", "category_id": cat["id"]}, headers=headers)
+    db = next(app.dependency_overrides[get_db]())
+    expense = db.scalar(select(Expense))
+    assert expense.created_at is not None
+    assert expense.modified_at is not None
+    db.close()

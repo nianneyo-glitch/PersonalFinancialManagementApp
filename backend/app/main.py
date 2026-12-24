@@ -282,7 +282,7 @@ def import_expenses(db: DB, user: CurrentUser, file: UploadFile = File(...)):
             if not category:
                 raise ValueError(f"category '{normalized['category']}' was not found")
             description = str(normalized["description"]).strip()
-            duplicate_key = (expense_date.date().isoformat(), description.casefold(), category.id, amount)
+            duplicate_key = (expense_date.isoformat(), description.casefold(), category.id, amount)
             if duplicate_key in duplicate_keys:
                 skipped += 1
                 continue
