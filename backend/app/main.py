@@ -14,7 +14,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from .db import get_db
-from .models import Category, Expense, Budget, User
+from .models import Category, Expense, Budget, Income, User
 from .auth import create_access_token, get_current_user, hash_password, verify_password
 
 app = FastAPI(title="Ledger API")
@@ -56,6 +56,14 @@ class ExpenseInput(Schema):
     category_id: int
 
 class ExpenseOut(ExpenseInput):
+    id: int
+
+class IncomeInput(Schema):
+    description: str = Field(min_length=1, max_length=200)
+    amount: Money
+    date: date
+
+class IncomeOut(IncomeInput):
     id: int
 
 class BudgetInput(Schema):
@@ -154,6 +162,37 @@ def delete_expense(id: int, db: DB, user: CurrentUser):
     obj = db.scalar(select(Expense).where(Expense.id == id, Expense.user_id == user.id))
     if not obj:
         raise HTTPException(404, "Expense not found")
+    db.delete(obj)
+    db.commit()
+    return Response(status_code=204)
+
+@app.get("/income", response_model=list[IncomeOut])
+def incomes(db: DB, user: CurrentUser, start: date | None = None, end: date | None = None):
+    query = select(Income).where(Income.user_id == user.id)
+    if start:
+        query = query.where(Income.date >= start)
+    if end:
+        query = query.where(Income.date <= end)
+    return db.scalars(query.order_by(Income.date.desc(), Income.id.desc())).all()
+
+@app.post("/income", response_model=IncomeOut, status_code=201)
+def create_income(data: IncomeInput, db: DB, user: CurrentUser):
+    return save(db, Income(**data.model_dump(), user_id=user.id))
+
+@app.put("/income/{id}", response_model=IncomeOut)
+def update_income(id: int, data: IncomeInput, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Income).where(Income.id == id, Income.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Income record not found")
+    for key, value in data.model_dump().items():
+        setattr(obj, key, value)
+    return save(db, obj)
+
+@app.delete("/income/{id}", status_code=204)
+def delete_income(id: int, db: DB, user: CurrentUser):
+    obj = db.scalar(select(Income).where(Income.id == id, Income.user_id == user.id))
+    if not obj:
+        raise HTTPException(404, "Income record not found")
     db.delete(obj)
     db.commit()
     return Response(status_code=204)

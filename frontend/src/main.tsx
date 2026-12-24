@@ -12,6 +12,7 @@ import {
   type Currency,
   type Category,
   type Expense,
+  type Income,
   type Budget,
   type Report,
   type Period,
@@ -27,13 +28,14 @@ const colors = [
   "#b9a6cb",
   "#d7b3a1",
 ];
-type Page = "Overview" | "Expenses" | "Budgets" | "Reports";
-type Modal = "expense" | "budget" | "category" | null;
+type Page = "Overview" | "Expenses" | "Income" | "Budgets" | "Reports";
+type Modal = "expense" | "income" | "budget" | "category" | null;
 type PendingExpense = { description: string; amount: string; date: string; category_id: number };
 type ExpenseSort = "date-desc" | "date-asc" | "amount-desc" | "amount-asc" | "description";
 const nav: [Page, string][] = [
   ["Overview", "grid"],
   ["Expenses", "list"],
+  ["Income", "trend"],
   ["Budgets", "wallet"],
   ["Reports", "chart"],
 ];
@@ -153,12 +155,14 @@ function App() {
     [month, setMonth] = useState(monthStart(localDate()));
   const [categories, setCategories] = useState<Category[]>([]),
     [expenses, setExpenses] = useState<Expense[]>([]),
+    [incomes, setIncomes] = useState<Income[]>([]),
     [budgets, setBudgets] = useState<Budget[]>([]),
     [report, setReport] = useState<Report | null>(null);
   const [period, setPeriod] = useState<Period>("monthly"),
     [anchor, setAnchor] = useState(localDate());
   const [modal, setModal] = useState<Modal>(null),
     [editing, setEditing] = useState<Expense | null>(null);
+  const [editingIncome, setEditingIncome] = useState<Income | null>(null);
   const [selectedParentId, setSelectedParentId] = useState("");
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState("");
   const [error, setError] = useState(""),
@@ -236,6 +240,7 @@ function App() {
     Promise.all([
       api<Category[]>("/categories"),
       api<Expense[]>("/expenses?start=" + month + "&end=" + endMonth),
+      api<Income[]>("/income?start=" + month + "&end=" + endMonth),
       api<Budget[]>("/budgets?month=" + month),
       api<Report>(
         "/reports?period=" +
@@ -244,10 +249,11 @@ function App() {
           (page === "Reports" ? anchor : month),
       ),
     ])
-      .then(([c, e, b, r]) => {
+      .then(([c, e, i, b, r]) => {
         if (active) {
           setCategories(c);
           setExpenses(e);
+          setIncomes(i);
           setBudgets(b);
           setReport(r);
         }
@@ -265,18 +271,19 @@ function App() {
   useEffect(() => {
     setExpensePage(1);
   }, [month, page, expenseSort]);
+  const expensePageSize = 10;
+  const expensePageCount = Math.max(1, Math.ceil(expenses.length / expensePageSize));
   useEffect(() => {
     setExpensePage((current) => Math.min(current, Math.max(1, Math.ceil(expenses.length / expensePageSize))));
   }, [expenses.length]);
   if (!token) return <AuthScreen onAuthenticated={setToken} />;
   const total = expenses.reduce((a, e) => a + Number(e.amount), 0),
+    incomeTotal = incomes.reduce((a, income) => a + Number(income.amount), 0),
     budget = budgets.reduce((a, b) => a + Number(b.amount), 0);
   const remaining = budget - total,
     used = budget ? Math.round((total / budget) * 100) : 0;
   const cat = (id: number) => categories.find((c) => c.id === id);
   const color = (id: number) => colors[Math.max(id - 1, 0) % colors.length];
-  const expensePageSize = 10;
-  const expensePageCount = Math.max(1, Math.ceil(expenses.length / expensePageSize));
   const sortedExpenses = [...expenses].sort((a, b) => {
     if (expenseSort === "description") return a.description.localeCompare(b.description);
     if (expenseSort === "amount-desc" || expenseSort === "amount-asc") {
@@ -298,6 +305,13 @@ function App() {
     setMenu(false);
     setExpenseActionsOpen(false);
   };
+  const openIncome = (income: Income | null = null) => {
+    setEditingIncome(income);
+    setEditing(null);
+    setFormError("");
+    setModal("income");
+    setMenu(false);
+  };
   const navigate = (p: Page) => {
     setPage(p);
     setMenu(false);
@@ -307,7 +321,15 @@ function App() {
     setFormError("");
     const f = new FormData(ev.currentTarget);
     try {
-      if (modal === "expense") {
+      if (modal === "income") {
+        const data = {
+          description: String(f.get("description") || ""),
+          amount: String(f.get("amount") || ""),
+          date: String(f.get("date") || ""),
+        };
+        await api("/income" + (editingIncome ? "/" + editingIncome.id : ""), send(editingIncome ? "PUT" : "POST", data));
+        setMonth(monthStart(data.date));
+      } else if (modal === "expense") {
         const selectedCategoryId = Number(f.get("subcategory") || f.get("parentCategory"));
         const data: PendingExpense = {
           description: String(f.get("description") || ""),
@@ -483,6 +505,15 @@ function App() {
       )}
     </section>
   );
+  const incomeTable = () => (
+    <section className="panel transactions">
+      <div className="panel-heading"><div><div className="eyebrow">CASH IN</div><h2>Income history</h2></div></div>
+      <div className="table-wrap"><table><thead><tr><th>Income</th><th>Date</th><th className="right">Amount</th><th>Actions</th></tr></thead><tbody>
+        {incomes.map((income) => <tr key={income.id}><td><strong>{income.description}</strong></td><td className="muted">{pretty(income.date, {month:"short", day:"numeric"})}</td><td className="right amount positive">+{money(income.amount)}</td><td><button className="small" onClick={() => openIncome(income)}>Edit</button> <button className="small danger" onClick={async () => { if (!window.confirm("Delete this income record?")) return; await api("/income/" + income.id, {method:"DELETE"}); setRevision((r) => r + 1); }}>Delete</button></td></tr>)}
+        {!incomes.length && <tr><td colSpan={4} className="empty">No income recorded for this month.</td></tr>}
+      </tbody></table></div>
+    </section>
+  );
   const breakdown = (() => {
     const items = categories
       .map((c) => ({
@@ -614,6 +645,8 @@ function App() {
                   ? "Your money, clearly in view."
                   : page === "Expenses"
                     ? "Track and manage your daily spending."
+                    : page === "Income"
+                      ? "Track money coming into your accounts."
                     : page === "Budgets"
                       ? "Plan your monthly spending by category."
                       : "Explore your spending over time."}
@@ -647,8 +680,8 @@ function App() {
                   )}
                 </div>
               ) : (
-                <button className="primary" onClick={() => open(page === "Budgets" ? "budget" : "expense")}>
-                  <Icon name="plus" size={18} /> {page === "Budgets" ? "Set budget" : "Add expense"}
+                <button className="primary" onClick={() => page === "Budgets" ? open("budget") : page === "Income" ? openIncome() : open("expense")}>
+                  <Icon name="plus" size={18} /> {page === "Budgets" ? "Set budget" : page === "Income" ? "Add income" : "Add expense"}
                 </button>
               )}
             </div>
@@ -679,6 +712,14 @@ function App() {
                   </div>
                   <strong>{money(total)}</strong>
                   <small>{expenses.length} recorded expenses</small>
+                </article>
+                <article className="metric">
+                  <div className="metric-top">
+                    <span>Income this month</span>
+                    <Icon name="arrow" />
+                  </div>
+                  <strong className="positive">{money(incomeTotal)}</strong>
+                  <small>{incomes.length} income records</small>
                 </article>
                 <article className="metric">
                   <div className="metric-top">
@@ -721,6 +762,7 @@ function App() {
                       {money(Math.abs(remaining))}{" "}
                       {remaining >= 0 ? "left in your budget" : "over budget"}
                     </div>
+                    <div className="progress-foot">Income this month: {money(incomeTotal)}</div>
                   </section>
                   {expenseTable()}
                 </div>
@@ -729,6 +771,7 @@ function App() {
             </>
           )}
           {page === "Expenses" && expenseTable(true)}
+          {page === "Income" && incomeTable()}
           {page === "Budgets" && (
             <>
               <div className="section-actions">
@@ -875,6 +918,10 @@ function App() {
                   ? editing
                     ? "Edit expense"
                     : "Add expense"
+                  : modal === "income"
+                    ? editingIncome
+                      ? "Edit income"
+                      : "Add income"
                   : modal === "budget"
                     ? "Set monthly budget"
                     : "Add category"}
@@ -902,6 +949,21 @@ function App() {
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
+                </label>
+              </>
+            ) : modal === "income" ? (
+              <>
+                <label>
+                  Description
+                  <input name="description" required maxLength={200} defaultValue={editingIncome?.description} />
+                </label>
+                <label>
+                  Amount
+                  <input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" required defaultValue={editingIncome?.amount} />
+                </label>
+                <label>
+                  Date
+                  <input name="date" type="date" required defaultValue={editingIncome?.date || (month === monthStart(localDate()) ? localDate() : month)} />
                 </label>
               </>
             ) : (

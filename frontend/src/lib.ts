@@ -1,5 +1,6 @@
 export type Category = {id:number; name:string; parent_id?:number|null}
 export type Expense = {id:number; description:string; amount:string; date:string; category_id:number}
+export type Income = {id:number; description:string; amount:string; date:string}
 export type Budget = {id:number; month:string; amount:string; category_id:number}
 export type Period = 'daily'|'weekly'|'monthly'|'yearly'
 export type Report = {start:string; end_exclusive:string; total:string; categories:{id:number; name:string; amount:string}[]; daily:{date:string; amount:string}[]}
