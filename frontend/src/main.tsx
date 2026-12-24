@@ -29,6 +29,7 @@ const colors = [
 ];
 type Page = "Overview" | "Expenses" | "Budgets" | "Reports";
 type Modal = "expense" | "budget" | "category" | null;
+type PendingExpense = { description: string; amount: string; date: string; category_id: number };
 const nav: [Page, string][] = [
   ["Overview", "grid"],
   ["Expenses", "list"],
@@ -165,6 +166,7 @@ function App() {
     [revision, setRevision] = useState(0),
     [menu, setMenu] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [pendingExpense, setPendingExpense] = useState<PendingExpense | null>(null);
   const [username, setUsername] = useState("");
   useEffect(() => {
     if (!token) return;
@@ -282,6 +284,12 @@ function App() {
     try {
       if (modal === "expense") {
         const selectedCategoryId = Number(f.get("subcategory") || f.get("parentCategory"));
+        const data: PendingExpense = {
+          description: String(f.get("description") || ""),
+          amount: String(f.get("amount") || ""),
+          date: String(f.get("date") || ""),
+          category_id: selectedCategoryId,
+        };
         const duplicate = expenses.some((expense) =>
           expense.id !== editing?.id &&
           expense.date === String(f.get("date")) &&
@@ -289,13 +297,10 @@ function App() {
           expense.category_id === selectedCategoryId &&
           Number(expense.amount).toFixed(2) === Number(f.get("amount")).toFixed(2),
         );
-        if (duplicate && !window.confirm("An identical expense already exists. Save another copy anyway?")) return;
-        const data = {
-          description: f.get("description"),
-          amount: f.get("amount"),
-          date: f.get("date"),
-          category_id: selectedCategoryId,
-        };
+        if (duplicate) {
+          setPendingExpense(data);
+          return;
+        }
         await api(
           "/expenses" + (editing ? "/" + editing.id : ""),
           send(editing ? "PUT" : "POST", data),
@@ -323,6 +328,22 @@ function App() {
       setRevision((r) => r + 1);
     } catch (e) {
       setFormError((e as Error).message);
+    }
+  }
+  async function savePendingExpense() {
+    if (!pendingExpense) return;
+    try {
+      await api(
+        "/expenses" + (editing ? "/" + editing.id : ""),
+        send(editing ? "PUT" : "POST", pendingExpense),
+      );
+      setMonth(monthStart(pendingExpense.date));
+      setPendingExpense(null);
+      setModal(null);
+      setRevision((r) => r + 1);
+    } catch (e) {
+      setFormError((e as Error).message);
+      setPendingExpense(null);
     }
   }
   async function remove(e: Expense) {
@@ -918,6 +939,28 @@ function App() {
               Save {modal}
             </button>
           </form>
+        </div>
+      )}
+      {pendingExpense && (
+        <div className="overlay duplicate-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
+          <div className="dialog duplicate-dialog">
+            <div className="dialog-head">
+              <h2 id="duplicate-title">Duplicate expense</h2>
+              <button type="button" className="icon-button" onClick={() => setPendingExpense(null)} aria-label="Close">
+                <Icon name="close" />
+              </button>
+            </div>
+            <p className="muted">An expense with the same date, description, category, and amount already exists.</p>
+            <div className="duplicate-summary">
+              <strong>{pendingExpense.description}</strong>
+              <span>{pretty(pendingExpense.date, { month: "short", day: "numeric", year: "numeric" })} · {money(pendingExpense.amount)}</span>
+            </div>
+            <p className="muted">Would you like to save this as another expense?</p>
+            <div className="duplicate-actions">
+              <button type="button" className="small" onClick={() => setPendingExpense(null)}>Cancel</button>
+              <button type="button" className="primary" onClick={savePendingExpense}>Save anyway</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

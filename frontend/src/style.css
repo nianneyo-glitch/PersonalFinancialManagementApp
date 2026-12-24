@@ -15,3 +15,4 @@ footer{font-size:12px;color:#7a867b;margin-top:28px}footer span{padding:0 4px}.m
 .currency-select{border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);font-size:11px;font-weight:700;padding:4px 5px}
 .export-button{background:#fff;color:var(--green)}.export-button:disabled{opacity:.6;cursor:wait}
 .upload-button{position:relative;overflow:hidden}.upload-button input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.duplicate-dialog{gap:14px}.duplicate-summary{display:grid;gap:5px;background:#f4f6ef;border-radius:10px;padding:13px}.duplicate-summary span{color:var(--muted);font-size:13px}.duplicate-actions{display:flex;justify-content:flex-end;gap:9px;align-items:center}
