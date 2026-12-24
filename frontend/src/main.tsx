@@ -731,39 +731,18 @@ function App() {
                   </strong>
                   <small>Available this month</small>
                 </article>
+                <section className="panel progress-panel progress-inline">
+                  <div className="panel-heading">
+                    <div><div className="eyebrow">MONTHLY PLAN</div><h2>Budget progress</h2></div>
+                    <button className="text-button" onClick={() => navigate("Budgets")}>Manage <Icon name="arrow" size={16} /></button>
+                  </div>
+                  <div className="progress-caption"><strong>{used}% <span>used</span></strong><span>{money(total)} of {money(budget)}</span></div>
+                  <div className="track"><div style={{ width: Math.min(used, 100) + "%" }} /></div>
+                  <div className="progress-foot">{money(Math.abs(remaining))} {remaining >= 0 ? "left in your budget" : "over budget"}</div>
+                </section>
               </div>
               <div className="dashboard-grid">
                 <div className="left-stack">
-                  <section className="panel progress-panel">
-                    <div className="panel-heading">
-                      <div>
-                        <div className="eyebrow">MONTHLY PLAN</div>
-                        <h2>Budget progress</h2>
-                      </div>
-                      <button
-                        className="text-button"
-                        onClick={() => navigate("Budgets")}
-                      >
-                        Manage <Icon name="arrow" size={16} />
-                      </button>
-                    </div>
-                    <div className="progress-caption">
-                      <strong>
-                        {used}% <span>used</span>
-                      </strong>
-                      <span>
-                        {money(total)} of {money(budget)}
-                      </span>
-                    </div>
-                    <div className="track">
-                      <div style={{ width: Math.min(used, 100) + "%" }} />
-                    </div>
-                    <div className="progress-foot">
-                      {money(Math.abs(remaining))}{" "}
-                      {remaining >= 0 ? "left in your budget" : "over budget"}
-                    </div>
-                    <div className="progress-foot">Income this month: {money(incomeTotal)}</div>
-                  </section>
                   {expenseTable()}
                 </div>
                 {breakdown}
