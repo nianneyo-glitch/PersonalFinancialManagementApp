@@ -167,6 +167,7 @@ function App() {
     [menu, setMenu] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [pendingExpense, setPendingExpense] = useState<PendingExpense | null>(null);
+  const [expensePage, setExpensePage] = useState(1);
   const [username, setUsername] = useState("");
   useEffect(() => {
     if (!token) return;
@@ -256,6 +257,12 @@ function App() {
       active = false;
     };
   }, [token, month, endMonth, page, period, anchor, revision]);
+  useEffect(() => {
+    setExpensePage(1);
+  }, [month, page]);
+  useEffect(() => {
+    setExpensePage((current) => Math.min(current, Math.max(1, Math.ceil(expenses.length / expensePageSize))));
+  }, [expenses.length]);
   if (!token) return <AuthScreen onAuthenticated={setToken} />;
   const total = expenses.reduce((a, e) => a + Number(e.amount), 0),
     budget = budgets.reduce((a, b) => a + Number(b.amount), 0);
@@ -263,6 +270,9 @@ function App() {
     used = budget ? Math.round((total / budget) * 100) : 0;
   const cat = (id: number) => categories.find((c) => c.id === id);
   const color = (id: number) => colors[Math.max(id - 1, 0) % colors.length];
+  const expensePageSize = 10;
+  const expensePageCount = Math.max(1, Math.ceil(expenses.length / expensePageSize));
+  const pagedExpenses = expenses.slice((expensePage - 1) * expensePageSize, expensePage * expensePageSize);
   const open = (m: Modal, e: Expense | null = null) => {
     setEditing(e);
     setFormError("");
@@ -393,7 +403,7 @@ function App() {
             </tr>
           </thead>
           <tbody>
-            {(all ? expenses : expenses.slice(0, 5)).map((e) => (
+            {(all ? pagedExpenses : expenses.slice(0, 5)).map((e) => (
               <tr key={e.id}>
                 <td>
                   <div className="expense-name">
@@ -446,6 +456,16 @@ function App() {
           </tbody>
         </table>
       </div>
+      {all && expenses.length > 0 && (
+        <div className="pagination" aria-label="Expense pagination">
+          <span>Showing <strong>{(expensePage - 1) * expensePageSize + 1}–{Math.min(expensePage * expensePageSize, expenses.length)}</strong> of <strong>{expenses.length}</strong> records</span>
+          {expenses.length > expensePageSize && <>
+            <button className="small" disabled={expensePage === 1} onClick={() => setExpensePage((current) => Math.max(1, current - 1))}>Previous</button>
+            <span>Page {expensePage} of {expensePageCount}</span>
+            <button className="small" disabled={expensePage === expensePageCount} onClick={() => setExpensePage((current) => Math.min(expensePageCount, current + 1))}>Next</button>
+          </>}
+        </div>
+      )}
     </section>
   );
   const breakdown = (() => {
