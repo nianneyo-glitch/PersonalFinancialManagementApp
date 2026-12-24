@@ -30,6 +30,7 @@ const colors = [
 type Page = "Overview" | "Expenses" | "Budgets" | "Reports";
 type Modal = "expense" | "budget" | "category" | null;
 type PendingExpense = { description: string; amount: string; date: string; category_id: number };
+type ExpenseSort = "date-desc" | "date-asc" | "amount-desc" | "amount-asc" | "description";
 const nav: [Page, string][] = [
   ["Overview", "grid"],
   ["Expenses", "list"],
@@ -168,6 +169,7 @@ function App() {
   const [exporting, setExporting] = useState(false);
   const [pendingExpense, setPendingExpense] = useState<PendingExpense | null>(null);
   const [expensePage, setExpensePage] = useState(1);
+  const [expenseSort, setExpenseSort] = useState<ExpenseSort>("date-desc");
   const [username, setUsername] = useState("");
   useEffect(() => {
     if (!token) return;
@@ -259,7 +261,7 @@ function App() {
   }, [token, month, endMonth, page, period, anchor, revision]);
   useEffect(() => {
     setExpensePage(1);
-  }, [month, page]);
+  }, [month, page, expenseSort]);
   useEffect(() => {
     setExpensePage((current) => Math.min(current, Math.max(1, Math.ceil(expenses.length / expensePageSize))));
   }, [expenses.length]);
@@ -272,7 +274,16 @@ function App() {
   const color = (id: number) => colors[Math.max(id - 1, 0) % colors.length];
   const expensePageSize = 10;
   const expensePageCount = Math.max(1, Math.ceil(expenses.length / expensePageSize));
-  const pagedExpenses = expenses.slice((expensePage - 1) * expensePageSize, expensePage * expensePageSize);
+  const sortedExpenses = [...expenses].sort((a, b) => {
+    if (expenseSort === "description") return a.description.localeCompare(b.description);
+    if (expenseSort === "amount-desc" || expenseSort === "amount-asc") {
+      const difference = Number(a.amount) - Number(b.amount);
+      return expenseSort === "amount-desc" ? -difference : difference;
+    }
+    const difference = a.date.localeCompare(b.date);
+    return expenseSort === "date-desc" ? -difference : difference;
+  });
+  const pagedExpenses = sortedExpenses.slice((expensePage - 1) * expensePageSize, expensePage * expensePageSize);
   const open = (m: Modal, e: Expense | null = null) => {
     setEditing(e);
     setFormError("");
@@ -606,6 +617,15 @@ function App() {
             </div>
             <div className="heading-actions">
               {page !== "Reports" && monthPicker}
+              {page === "Expenses" && (
+                <select className="sort-select" aria-label="Sort expenses" value={expenseSort} onChange={(e) => setExpenseSort(e.target.value as ExpenseSort)}>
+                  <option value="date-desc">Newest first</option>
+                  <option value="date-asc">Oldest first</option>
+                  <option value="amount-desc">Amount high to low</option>
+                  <option value="amount-asc">Amount low to high</option>
+                  <option value="description">Description A–Z</option>
+                </select>
+              )}
               {page === "Expenses" && (
                 <>
                   <label className="small export-button upload-button">
