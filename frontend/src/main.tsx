@@ -170,6 +170,7 @@ function App() {
   const [pendingExpense, setPendingExpense] = useState<PendingExpense | null>(null);
   const [expensePage, setExpensePage] = useState(1);
   const [expenseSort, setExpenseSort] = useState<ExpenseSort>("date-desc");
+  const [expenseActionsOpen, setExpenseActionsOpen] = useState(false);
   const [username, setUsername] = useState("");
   useEffect(() => {
     if (!token) return;
@@ -191,6 +192,7 @@ function App() {
     }
   }
   async function exportCurrentExpenses() {
+    setExpenseActionsOpen(false);
     setExporting(true);
     try {
       await downloadExpenses(month, endMonth);
@@ -201,6 +203,7 @@ function App() {
     }
   }
   async function importExpenseFile(event: React.ChangeEvent<HTMLInputElement>) {
+    setExpenseActionsOpen(false);
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
@@ -293,6 +296,7 @@ function App() {
     setSelectedSubcategoryId(selectedCategory?.parent_id ? String(selectedCategory.id) : "");
     setModal(m);
     setMenu(false);
+    setExpenseActionsOpen(false);
   };
   const navigate = (p: Page) => {
     setPage(p);
@@ -626,24 +630,27 @@ function App() {
                   <option value="description">Description A–Z</option>
                 </select>
               )}
-              {page === "Expenses" && (
-                <>
-                  <label className="small export-button upload-button">
-                    {exporting ? "Importing…" : "Import Excel/CSV"}
-                    <input type="file" accept=".xlsx,.xlsm,.csv" onChange={importExpenseFile} disabled={exporting} />
-                  </label>
-                  <button className="small export-button" onClick={exportCurrentExpenses} disabled={exporting}>
-                    Export Excel
+              {page === "Expenses" ? (
+                <div className="actions-menu">
+                  <button className="primary" onClick={() => setExpenseActionsOpen((open) => !open)} aria-expanded={expenseActionsOpen}>
+                    <Icon name="plus" size={18} /> Actions <Icon name="down" size={15} />
                   </button>
-                </>
+                  {expenseActionsOpen && (
+                    <div className="actions-dropdown">
+                      <button onClick={() => open("expense")}><Icon name="plus" size={17} /> Add expense</button>
+                      <label>
+                        <Icon name="arrow" size={17} /> {exporting ? "Importing…" : "Import Excel/CSV"}
+                        <input type="file" accept=".xlsx,.xlsm,.csv" onChange={importExpenseFile} disabled={exporting} />
+                      </label>
+                      <button onClick={exportCurrentExpenses} disabled={exporting}><Icon name="arrow" size={17} /> Export Excel</button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button className="primary" onClick={() => open(page === "Budgets" ? "budget" : "expense")}>
+                  <Icon name="plus" size={18} /> {page === "Budgets" ? "Set budget" : "Add expense"}
+                </button>
               )}
-              <button
-                className="primary"
-                onClick={() => open(page === "Budgets" ? "budget" : "expense")}
-              >
-                <Icon name="plus" size={18} />
-                {page === "Budgets" ? "Set budget" : "Add expense"}
-              </button>
             </div>
           </div>
           {error && (
