@@ -7,6 +7,8 @@ import {
   localDate,
   monthStart,
   currencies,
+  downloadExpenses,
+  uploadExpenses,
   type Currency,
   type Category,
   type Expense,
@@ -162,6 +164,7 @@ function App() {
     [loading, setLoading] = useState(true),
     [revision, setRevision] = useState(0),
     [menu, setMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [username, setUsername] = useState("");
   useEffect(() => {
     if (!token) return;
@@ -180,6 +183,31 @@ function App() {
       await api("/auth/me", send("PATCH", { currency: value }));
     } catch (e) {
       setError((e as Error).message);
+    }
+  }
+  async function exportCurrentExpenses() {
+    setExporting(true);
+    try {
+      await downloadExpenses(month, endMonth);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
+  async function importExpenseFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setExporting(true);
+    try {
+      const result = await uploadExpenses(file);
+      setError(`Imported ${result.imported} expense${result.imported === 1 ? "" : "s"}; skipped ${result.skipped} duplicate${result.skipped === 1 ? "" : "s"}.`);
+      setRevision((r) => r + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setExporting(false);
     }
   }
   const nextMonth = (() => {
@@ -254,6 +282,14 @@ function App() {
     try {
       if (modal === "expense") {
         const selectedCategoryId = Number(f.get("subcategory") || f.get("parentCategory"));
+        const duplicate = expenses.some((expense) =>
+          expense.id !== editing?.id &&
+          expense.date === String(f.get("date")) &&
+          expense.description.trim().toLocaleLowerCase() === String(f.get("description")).trim().toLocaleLowerCase() &&
+          expense.category_id === selectedCategoryId &&
+          Number(expense.amount).toFixed(2) === Number(f.get("amount")).toFixed(2),
+        );
+        if (duplicate && !window.confirm("An identical expense already exists. Save another copy anyway?")) return;
         const data = {
           description: f.get("description"),
           amount: f.get("amount"),
@@ -529,6 +565,17 @@ function App() {
             </div>
             <div className="heading-actions">
               {page !== "Reports" && monthPicker}
+              {page === "Expenses" && (
+                <>
+                  <label className="small export-button upload-button">
+                    {exporting ? "Importing…" : "Import Excel/CSV"}
+                    <input type="file" accept=".xlsx,.xlsm,.csv" onChange={importExpenseFile} disabled={exporting} />
+                  </label>
+                  <button className="small export-button" onClick={exportCurrentExpenses} disabled={exporting}>
+                    Export Excel
+                  </button>
+                </>
+              )}
               <button
                 className="primary"
                 onClick={() => open(page === "Budgets" ? "budget" : "expense")}

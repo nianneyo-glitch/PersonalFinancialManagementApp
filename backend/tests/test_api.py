@@ -70,3 +70,23 @@ def test_month_and_week_boundaries(client):
     weekly = client.get("/reports?period=weekly&anchor=2026-03-01", headers=headers).json()
     assert weekly["start"] == "2026-02-23"
     assert weekly["total"] == "2.00"
+
+def test_expense_excel_export(client):
+    headers = auth_headers(client)
+    cat = client.post("/categories", json={"name": "Travel"}, headers=headers).json()
+    client.post("/expenses", json={"description": "Train", "amount": "25.50", "date": "2026-03-04", "category_id": cat["id"]}, headers=headers)
+    response = client.get("/exports/expenses.xlsx?start=2026-03-01&end=2026-03-31", headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    assert response.content[:2] == b"PK"
+
+def test_expense_csv_import(client):
+    headers = auth_headers(client)
+    cat = client.post("/categories", json={"name": "Bills"}, headers=headers).json()
+    csv_data = "Date,Description,Amount,Category\n2026-03-05,Internet,49.99,Bills\n"
+    response = client.post("/expenses/import", files={"file": ("expenses.csv", csv_data, "text/csv")}, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"imported": 1, "skipped": 0}
+    duplicate = client.post("/expenses/import", files={"file": ("expenses.csv", csv_data, "text/csv")}, headers=headers)
+    assert duplicate.json() == {"imported": 0, "skipped": 1}
+    assert client.get("/expenses", headers=headers).json()[0]["description"] == "Internet"

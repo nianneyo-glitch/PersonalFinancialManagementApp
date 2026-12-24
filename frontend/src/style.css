@@ -13,3 +13,5 @@ footer{font-size:12px;color:#7a867b;margin-top:28px}footer span{padding:0 4px}.m
 /* Give transaction tables the full width on tablets and phones. */
 @media(max-width:1000px){.dashboard-grid{grid-template-columns:1fr}.breakdown .donut{margin-top:12px}.breakdown .legend{max-width:480px;margin:0 auto}}
 .currency-select{border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);font-size:11px;font-weight:700;padding:4px 5px}
+.export-button{background:#fff;color:var(--green)}.export-button:disabled{opacity:.6;cursor:wait}
+.upload-button{position:relative;overflow:hidden}.upload-button input{position:absolute;inset:0;opacity:0;cursor:pointer}

@@ -1,7 +1,14 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from io import BytesIO
+import csv
+from pathlib import Path
 from typing import Annotated, Literal
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, File, UploadFile, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -181,6 +188,114 @@ def delete_budget(id: int, db: DB, user: CurrentUser):
     db.delete(obj)
     db.commit()
     return Response(status_code=204)
+
+@app.get("/exports/expenses.xlsx")
+def export_expenses(db: DB, user: CurrentUser, start: date | None = None, end: date | None = None):
+    query = select(Expense, Category).join(Category, Expense.category_id == Category.id).where(
+        Expense.user_id == user.id, Category.user_id == user.id
+    )
+    if start:
+        query = query.where(Expense.date >= start)
+    if end:
+        query = query.where(Expense.date <= end)
+    rows = db.execute(query.order_by(Expense.date, Expense.id)).all()
+    categories = {c.id: c for c in db.scalars(select(Category).where(Category.user_id == user.id)).all()}
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Expenses"
+    headers = ["Date", "Description", "Category", "Subcategory", "Amount", "Currency"]
+    sheet.append(headers)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="216B53")
+    for expense, category in rows:
+        parent = categories.get(category.parent_id) if category.parent_id else None
+        sheet.append([expense.date, expense.description, parent.name if parent else category.name,
+                      category.name if parent else "", float(expense.amount), user.currency])
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for column, width in {"A": 14, "B": 28, "C": 20, "D": 20, "E": 14, "F": 12}.items():
+        sheet.column_dimensions[column].width = width
+    for cell in sheet["E"][1:]:
+        cell.number_format = '#,##0.00'
+    buffer = BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+    filename = f"ledger-expenses-{start or 'all'}-{end or 'all'}.xlsx"
+    return StreamingResponse(buffer, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+def _expense_import_rows(upload: UploadFile):
+    content = upload.file.read()
+    suffix = Path(upload.filename or "").suffix.lower()
+    if suffix == ".csv":
+        decoded = content.decode("utf-8-sig")
+        return list(csv.DictReader(decoded.splitlines()))
+    if suffix in (".xlsx", ".xlsm"):
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        sheet = workbook.active
+        rows = list(sheet.iter_rows(values_only=True))
+        if not rows:
+            return []
+        headers = [str(value).strip() if value is not None else "" for value in rows[0]]
+        return [dict(zip(headers, row)) for row in rows[1:] if any(value is not None for value in row)]
+    raise HTTPException(400, "Upload a .xlsx or .csv file")
+
+@app.post("/expenses/import")
+def import_expenses(db: DB, user: CurrentUser, file: UploadFile = File(...)):
+    if not file.filename or Path(file.filename).suffix.lower() not in (".xlsx", ".xlsm", ".csv"):
+        raise HTTPException(400, "Upload a .xlsx or .csv file")
+    try:
+        rows = _expense_import_rows(file)
+    except UnicodeDecodeError:
+        raise HTTPException(400, "CSV files must use UTF-8 encoding")
+    if not rows:
+        raise HTTPException(400, "The uploaded file has no expense rows")
+    categories = {c.name.casefold(): c for c in db.scalars(select(Category).where(Category.user_id == user.id)).all()}
+    existing = db.scalars(select(Expense).where(Expense.user_id == user.id)).all()
+    duplicate_keys = {(expense.date.isoformat(), expense.description.strip().casefold(), expense.category_id,
+                       Decimal(expense.amount).quantize(Decimal("0.01"))) for expense in existing}
+    imported = []
+    skipped = 0
+    errors = []
+    required = {"date", "description", "amount", "category"}
+    for number, row in enumerate(rows, start=2):
+        normalized = {str(key).strip().casefold(): value for key, value in row.items() if key is not None}
+        missing = [key for key in required if normalized.get(key) in (None, "")]
+        if missing:
+            errors.append(f"Row {number}: missing {', '.join(missing)}")
+            continue
+        try:
+            raw_date = normalized["date"]
+            expense_date = raw_date.date() if hasattr(raw_date, "date") and not isinstance(raw_date, date) else raw_date
+            if isinstance(expense_date, str):
+                expense_date = date.fromisoformat(expense_date[:10])
+            amount = Decimal(str(normalized["amount"]).replace(",", "")).quantize(Decimal("0.01"))
+            if amount <= 0:
+                raise ValueError("amount must be greater than zero")
+            parent_name = str(normalized["category"]).strip().casefold()
+            parent = categories.get(parent_name)
+            sub_name = str(normalized.get("subcategory") or "").strip().casefold()
+            category = categories.get(sub_name) if sub_name else parent
+            if sub_name and (not category or category.parent_id != parent.id):
+                raise ValueError(f"subcategory '{normalized['subcategory']}' was not found under '{normalized['category']}'")
+            if not category:
+                raise ValueError(f"category '{normalized['category']}' was not found")
+            description = str(normalized["description"]).strip()
+            duplicate_key = (expense_date.date().isoformat(), description.casefold(), category.id, amount)
+            if duplicate_key in duplicate_keys:
+                skipped += 1
+                continue
+            duplicate_keys.add(duplicate_key)
+            imported.append(Expense(description=description, amount=amount,
+                                    date=expense_date, category_id=category.id, user_id=user.id))
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            errors.append(f"Row {number}: {exc}")
+    if errors:
+        raise HTTPException(422, {"message": "Import failed. No rows were saved.", "errors": errors[:20]})
+    db.add_all(imported)
+    db.commit()
+    return {"imported": len(imported), "skipped": skipped}
 
 @app.get("/reports")
 def report(db: DB, user: CurrentUser, period: Literal["daily", "weekly", "monthly", "yearly"] = "monthly", anchor: date | None = None):

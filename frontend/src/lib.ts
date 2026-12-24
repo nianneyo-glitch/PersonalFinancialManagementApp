@@ -15,3 +15,31 @@ export async function api<T>(path:string, options?:RequestInit):Promise<T> {
   return r.status === 204 ? undefined as T : r.json()
 }
 export const send = (method:string, data:unknown):RequestInit => ({method,body:JSON.stringify(data)})
+export async function downloadExpenses(start?:string, end?:string) {
+  const params = new URLSearchParams()
+  if (start) params.set('start', start)
+  if (end) params.set('end', end)
+  const token = localStorage.getItem('ledger_token')
+  const response = await fetch('/api/exports/expenses.xlsx'+(params.size ? `?${params}` : ''), {headers: token ? {Authorization:`Bearer ${token}`} : {}})
+  if (!response.ok) throw new Error('Unable to export expenses.')
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `ledger-expenses-${start || 'all'}-${end || 'all'}.xlsx`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+export async function uploadExpenses(file: File) {
+  const token = localStorage.getItem('ledger_token')
+  const form = new FormData()
+  form.append('file', file)
+  const response = await fetch('/api/expenses/import', {method:'POST', body:form, headers: token ? {Authorization:`Bearer ${token}`} : {}})
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    const detail = data?.detail
+    if (detail?.errors) throw new Error(`${detail.message}\n${detail.errors.join('\n')}`)
+    throw new Error(typeof detail === 'string' ? detail : 'Unable to import expenses.')
+  }
+  return response.json() as Promise<{imported:number; skipped:number}>
+}
